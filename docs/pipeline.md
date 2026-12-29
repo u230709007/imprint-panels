@@ -46,6 +46,12 @@ python src/check.py
 
 The revision check stops rendering when tracked design files differ from assets/panel.lock.json. Recording a revision only records file hashes. Have the manufacturer compare the result to their source. The example has one fixed operating state, with no button press, hand occlusion or changing countdown.
 
+To track the glass in your own footage without touching the bundled shots, pass the video, its first-frame corners (clockwise from upper left, in pixels) and an output file. Any resolution works, and `sourcePixels` in the output records it. The glass must be darker than its surround.
+
+```sh
+python src/track.py --video clip.mp4 --corners 217 238 1118 204 1130 368 223 433 --out work/clip.json
+```
+
 For a new take, start with a 1280 × 720, 24 fps, five-second H.264 clip with a stereo audio track, use a clean rectangular surface and set the first frame corners. Run `python src/track.py` to replace the track files, then run `python src/inclination.py --detect` to update pose and lens estimates. Inspect every view and reject takes that deform the appliance or obscure the boundary. For existing controls or foreground hands, clean the underlying panel and supply a separately tracked foreground matte.
 
 The example layout is fixed to two banks of four programs, a rotary dial, three option keys, power and start. The two named shots and their edits are hard-coded. Check `src/film.py` before changing input resolution, frame count or the number of camera moves. Update the inspection windows and regression tests when changing the physical design.

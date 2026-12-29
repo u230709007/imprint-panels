@@ -1,5 +1,6 @@
 """Track the inner glass perimeter. Coordinates refer to pixel centers, starting at (0,0)."""
 
+import argparse
 import json
 from pathlib import Path
 
@@ -68,8 +69,10 @@ def line_errors(quad, items):
     return np.array(out)
 
 
-def run(idx):
-    cap = cv.VideoCapture(str(ROOT / f"media/{idx}.mp4"))
+def run(video, corners, out):
+    cap = cv.VideoCapture(str(video))
+    if not cap.isOpened():
+        raise RuntimeError(f"Cannot open {video}")
     coords = []
     samples = []
     while True:
@@ -77,14 +80,17 @@ def run(idx):
         if not ok:
             break
         img = cv.cvtColor(bgr, cv.COLOR_BGR2GRAY).astype("f")
-        pred = coords[-1].copy() if coords else np.float64(GUESS[idx])
+        pred = coords[-1].copy() if coords else np.float64(corners)
         if len(coords) > 1:
             pred += np.clip(coords[-1] - coords[-2], -14, 14) * 0.91
         pred, _ = solve(img, pred, 20 if len(coords) < 2 else 11)
         q, obs = solve(img, pred, 5)
         coords.append(q)
         samples.append(obs)
+        size = [bgr.shape[1], bgr.shape[0]]
     cap.release()
+    if len(coords) < 3:
+        raise RuntimeError(f"{video} needs at least three readable frames")
     raw = np.array(coords)
     # A short zero-phase filter removes subpixel noise while respecting camera acceleration.
     quad = smooth(raw, 0.79, axis=0, mode="nearest")
@@ -92,7 +98,7 @@ def run(idx):
     errs = np.array([line_errors(q, fits) for q, fits in zip(quad, samples)])
     stats = np.percentile(errs, [50, 95, 99])
     print(
-        idx,
+        Path(video).stem,
         "abs. held-out edge distance px, median / p95 / p99",
         stats.round(3),
         "worst p95 frame",
@@ -106,16 +112,44 @@ def run(idx):
         np.max(abs(np.diff(quad, n=2, axis=0))),
     )
     result = {
-        "sourcePixels": [1280, 720],
+        "sourcePixels": size,
         "quad": quad.round(5).tolist(),
         "edgeErrorPx": dict(zip(["median", "p95", "p99"], stats.tolist())),
         "samplesPerFrame": errs.shape[1],
     }
-    (ROOT / f"media/{idx}.json").write_text(json.dumps(result, indent=None))
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(result, indent=None))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "shots", nargs="*", type=int, help="bundled shots to track, default: all"
+    )
+    parser.add_argument("--video", type=Path, help="track this video instead")
+    parser.add_argument(
+        "--corners",
+        nargs=8,
+        type=float,
+        metavar=("X1", "Y1", "X2", "Y2", "X3", "Y3", "X4", "Y4"),
+        help="glass corners in the first frame, clockwise from upper left, in pixels",
+    )
+    parser.add_argument("--out", type=Path, help="where to write the track JSON")
+    args = parser.parse_args(argv)
+    custom = (args.video, args.corners, args.out)
+    if any(value is not None for value in custom):
+        if args.shots or any(value is None for value in custom):
+            parser.error("use --video, --corners and --out together, without shots")
+        run(args.video, np.reshape(args.corners, (4, 2)), args.out)
+        return
+    for idx in args.shots or GUESS:
+        if idx not in GUESS:
+            parser.error(
+                f"unknown shot {idx}, choose from {', '.join(map(str, GUESS))}"
+            )
+        run(ROOT / f"media/{idx}.mp4", GUESS[idx], ROOT / f"media/{idx}.json")
 
 
 if __name__ == "__main__":
-    import sys
-
-    for idx in list(map(int, sys.argv[1:])) or list(GUESS):
-        run(idx)
+    main()

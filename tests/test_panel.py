@@ -2,6 +2,7 @@
 
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -13,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 import lock
+import track
 from art import positions
 from inclination import CORNERS, MID, Shot, direction_error, holdout
 from track import solve
@@ -61,6 +63,29 @@ class TestPanel(unittest.TestCase):
         start = corners + [[1, -3], [3, -1], [2, 2], [-2, -3]]
         measured, _ = solve(image, start, 10)
         np.testing.assert_allclose(measured, corners, atol=1.35)
+
+    def test_track_accepts_other_footage(self):
+        corners = np.float64([[73, 61], [511, 47], [517, 201], [76, 223]])
+        image = np.full((270, 600, 3), 229, dtype=np.uint8)
+        cv.fillConvexPoly(image, corners.astype(np.int32), (48, 48, 48))
+        image = cv.GaussianBlur(image, (7, 7), 1.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            video, out = Path(tmp) / "clip.avi", Path(tmp) / "new" / "clip.json"
+            writer = cv.VideoWriter(
+                str(video), cv.VideoWriter_fourcc(*"MJPG"), 24, (600, 270)
+            )
+            for _ in range(5):
+                writer.write(image)
+            writer.release()
+            start = (corners + [[1, -3], [3, -1], [2, 2], [-2, -3]]).ravel()
+            track.main(
+                ["--video", str(video), "--out", str(out), "--corners"]
+                + [str(value) for value in start]
+            )
+            result = json.loads(out.read_text())
+        self.assertEqual(result["sourcePixels"], [600, 270])
+        self.assertEqual(np.shape(result["quad"]), (5, 4, 2))
+        np.testing.assert_allclose(result["quad"][-1], corners, atol=1.35)
 
     def test_rake_rotates_panel_independently_of_cabinet(self):
         model = Shot(11, np.zeros((120, 3, 4)))
